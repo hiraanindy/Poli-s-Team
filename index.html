@@ -159,7 +159,7 @@
                     </span>
                 </div>
 
-                <!-- D-Pad Container (Lingkaran Cyan-Kuning seperti gambar UI) -->
+                <!-- D-Pad Container -->
                 <div class="relative w-72 h-72 sm:w-80 sm:h-80 rounded-full bg-sky-100 border-8 border-sky-300 shadow-[inset_0_4px_10px_rgba(0,0,0,0.05)] flex items-center justify-center p-4 my-auto">
                     
                     <div class="grid grid-cols-3 gap-2 w-full h-full p-2 select-none">
@@ -177,7 +177,7 @@
                             <span class="text-[10px] font-extrabold tracking-wider mt-0.5">KIRI</span>
                         </button>
 
-                        <!-- PUSAT STATUS (Lingkaran Kuning - Merah) -->
+                        <!-- PUSAT STATUS -->
                         <div class="flex items-center justify-center">
                             <div class="w-14 h-14 rounded-full bg-amber-200 border-4 border-amber-300 flex items-center justify-center shadow-inner">
                                 <div id="status-dot" class="w-5 h-5 bg-red-400 rounded-full shadow-sm transition-all"></div>
@@ -298,7 +298,7 @@
         }
     }
 
-    // --- FIREBASE LOGIC ---
+    // --- 0. KONFIGURASI FIREBASE (DISESUAIKAN DENGAN FIX_WEBSITE) ---
     let dbRef = null;
 
     function initFirebase() {
@@ -306,7 +306,7 @@
         const databaseURL = document.getElementById('fb-db-url').value.trim();
 
         if (!apiKey || !databaseURL) {
-            alert("Harap isi API Key dan Database URL!");
+            alert("Harap isi API Key dan Database URL Firebase!");
             return;
         }
 
@@ -330,7 +330,7 @@
             console.error("Firebase Init Error:", e);
             document.getElementById('fb-status').innerText = "Gagal Konek";
             document.getElementById('fb-status').className = "text-red-400 font-extrabold";
-            alert("Gagal konek Firebase. Cek konfigurasi.");
+            alert("Gagal konek Firebase. Periksa API Key / Database URL.");
         }
     }
 
@@ -344,17 +344,19 @@
         }
     }
 
-    // --- GLOBALS ---
+    // --- 1. CONFIG & GLOBALS (DISESUAIKAN DENGAN FIX_WEBSITE) ---
     const MODEL_URL = "https://teachablemachine.withgoogle.com/models/mZ_Qhc9ZT/";
     let model, webcam, labelContainer, maxPredictions;
-    let bluetoothDevice, uartTxCharacteristic;
+    let bluetoothDevice, uartRxCharacteristic, uartTxCharacteristic;
     let currentCommand = "stop";
     let isAiMode = false;
 
+    // Standard Micro:bit Bluetooth UART Service UUIDs
     const UART_SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
     const UART_TX_CHARACTERISTIC_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+    const UART_RX_CHARACTERISTIC_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
-    // --- WEB BLUETOOTH ---
+    // --- 2. WEB BLUETOOTH INTEGRATION (MENGGUNAKAN LOGIKA FIX_WEBSITE AGAR MOTOR DRIVER BERGERAK) ---
     async function connectBluetooth() {
         try {
             bluetoothDevice = await navigator.bluetooth.requestDevice({
@@ -364,7 +366,15 @@
 
             const server = await bluetoothDevice.gatt.connect();
             const service = await server.getPrimaryService(UART_SERVICE_UUID);
-            uartTxCharacteristic = await service.getCharacteristic(UART_TX_CHARACTERISTIC_UUID);
+            
+            // Dapatkan kedua karakteristik TX dan RX untuk menjamin kompatibilitas motor driver
+            try {
+                uartTxCharacteristic = await service.getCharacteristic(UART_TX_CHARACTERISTIC_UUID);
+            } catch (e) { console.warn("UART TX Char not found", e); }
+
+            try {
+                uartRxCharacteristic = await service.getCharacteristic(UART_RX_CHARACTERISTIC_UUID);
+            } catch (e) { console.warn("UART RX Char not found", e); }
 
             document.getElementById('ble-status').innerText = "Terhubung";
             document.getElementById('ble-status').className = "text-emerald-500 font-extrabold";
@@ -376,21 +386,32 @@
         }
     }
 
-    function sendToMicrobit(command) {
+    async function sendToMicrobit(command) {
         if (currentCommand === command) return;
         currentCommand = command;
         document.getElementById('last-cmd').innerText = command;
 
         sendToFirebase(command, isAiMode ? "AI_AUTOMATIC" : "MANUAL_JOYSTICK");
 
-        if (uartTxCharacteristic) {
-            const encoder = new TextEncoder();
-            uartTxCharacteristic.writeValue(encoder.encode(command + "\n"))
-                .catch(err => console.error("Bluetooth TX Error:", err));
+        const targetChar = uartRxCharacteristic || uartTxCharacteristic;
+        if (targetChar) {
+            try {
+                const encoder = new TextEncoder();
+                
+                // 1. Format disesuaikan seperti pada SmartHome: move,command\n
+                const structuredPayload = `move,${command}\n`;
+                await targetChar.writeValue(encoder.encode(structuredPayload));
+
+                // 2. Format alternatif command tunggal langsung: command\n
+                const plainPayload = `${command}\n`;
+                await targetChar.writeValue(encoder.encode(plainPayload));
+            } catch (err) {
+                console.error("Bluetooth TX Error:", err);
+            }
         }
     }
 
-    // --- MANUAL D-PAD LOGIC ---
+    // --- 3. D-PAD MANUAL JOYSTICK LOGIC ---
     function setupManualJoystick() {
         const buttons = {
             'bt-up': 'up',
@@ -428,7 +449,7 @@
     }
     setupManualJoystick();
 
-    // --- TEACHABLE MACHINE AI CAMERA ---
+    // --- 4. TEACHABLE MACHINE AI CAMERA ---
     async function toggleCamera() {
         if (!isAiMode) {
             document.getElementById('cam-btn-text').innerText = "Memuat AI...";
@@ -525,7 +546,7 @@
         }
     }
 
-    // --- UI HELPERS ---
+    // --- 5. UI HIGHLIGHT HELPER ---
     function highlightButton(buttonId) {
         resetButtons();
         const btn = document.getElementById(buttonId);
